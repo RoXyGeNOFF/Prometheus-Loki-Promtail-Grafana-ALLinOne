@@ -1,46 +1,105 @@
-# Grafana Deploy — Improved Edition
+# Prometheus + Loki + Promtail + Grafana — All in One
 
-Полный стек мониторинга с быстрой установкой через Docker Compose.
+Стек мониторинга (метрики + логи) на одном хосте, разворачивается одной командой через Docker Compose. `install.sh` создаёт `.env` со случайным паролем Grafana и поднимает четыре контейнера. Подходит для одиночного сервера или домашней лаборатории; на кластер и на публичный доступ не рассчитан.
 
-## Состав
+> [!WARNING]
+> **Promtail в этом стеке — EOL с 02.03.2026.** Grafana прекратила его поддержку: новых функций, исправлений и патчей безопасности не будет. Преемник — [Grafana Alloy](https://grafana.com/docs/alloy/latest/). Стек продолжает работать, но для новых установок закладывайте миграцию, см. раздел [Ограничения](#ограничения-и-безопасность).
 
-- **Prometheus** — сбор и хранение метрик
-- **Loki** — хранение логов
-- **Promtail** — сбор логов Docker
-- **Grafana** — визуализация метрик и логов
+## Состав и версии
+
+Все образы запинены — установка воспроизводима, а `./update.sh` не подтянет мажорную версию с ломающими изменениями конфига.
+
+| Сервис | Образ | Назначение |
+|---|---|---|
+| Prometheus | `prom/prometheus:v3.5.0` | сбор и хранение метрик |
+| Loki | `grafana/loki:2.9.10` | хранение логов |
+| Promtail | `grafana/promtail:3.5.5` | сбор логов Docker и `/var/log` (EOL) |
+| Grafana | `grafana/grafana:12.1.0` | визуализация метрик и логов |
+
+Loki намеренно держится на ветке 2.x: конфиг `loki-config.yaml` использует `boltdb-shipper`, `shared_store` и `table_manager`, которых в Loki 3.x уже нет. Поднять тег без переписывания конфига нельзя — контейнер не стартует.
+
+## Требования
+
+- Linux с Docker Engine и плагином Docker Compose v2 (`docker compose version`)
+- права на чтение `/var/lib/docker/containers` и `/var/log` (обычно root или группа `docker`)
+- свободные порты 3000, 9090, 3100, 9080 на loopback
 
 ## Быстрый старт
 
 ```bash
-git clone https://example.com/grafana-deploy-improved](https://github.com/RoXyGeNOFF/Prometheus-Loki-Promtail-Grafana-ALLinOne.git
-cd PrometheusLokiPromtailGrafanaALLinOne
+git clone https://github.com/RoXyGeNOFF/Prometheus-Loki-Promtail-Grafana-ALLinOne.git
+cd Prometheus-Loki-Promtail-Grafana-ALLinOne
 chmod +x install.sh
 ./install.sh
 ```
 
 После запуска:
-- Grafana: http://localhost:3000 (логин и пароль выводятся при установке)
-- Prometheus: http://localhost:9090
-- Loki API: http://localhost:3100
-- Promtail: порт 9080
 
-## Полезные команды
+- Grafana: http://localhost:3000 — логин `admin`, пароль в `.env` (`GRAFANA_ADMIN_PASSWORD`)
+- Prometheus: http://127.0.0.1:9090
+- Loki API: http://127.0.0.1:3100
+- Promtail: http://127.0.0.1:9080
+
+Источники данных Prometheus и Loki прописываются в Grafana автоматически.
+
+## Что делает install.sh
+
+1. Переходит в каталог репозитория (можно запускать из любого cwd).
+2. Если `.env` нет — создаёт его с правами `0600` и копирует значения из `.env.example`.
+3. Генерирует случайный пароль Grafana (16 символов) и дописывает его в `.env`. Пароль не печатается в stdout и не попадает в argv — только в файл.
+4. Поднимает контейнеры: `docker compose up -d`.
+5. Печатает адрес Grafana и логин.
+
+Существующий `.env` не трогается — пароль при повторном запуске не перегенерируется.
+
+## Переменные .env
+
+| Переменная | По умолчанию | Что задаёт |
+|---|---|---|
+| `GRAFANA_ADMIN_USER` | `admin` | логин администратора Grafana |
+| `GRAFANA_ADMIN_PASSWORD` | генерируется | пароль администратора Grafana |
+| `PROMETHEUS_RETENTION` | `15d` | срок хранения метрик |
+| `LOKI_RETENTION_PERIOD` | `168h` | срок хранения логов |
+
+Меняются только до первого запуска либо с последующим `./update.sh`. `GRAFANA_ADMIN_PASSWORD` после первого старта Grafana уже записан в её БД — смена значения в `.env` пароль не поменяет, это делается через UI Grafana.
+
+## Команды
 
 ```bash
-./status.sh     # Проверить статус контейнеров
-./logs.sh       # Смотреть логи всех сервисов
-./update.sh     # Обновить образы и перезапустить
-./uninstall.sh  # Остановить и удалить контейнеры
+./status.sh     # статус контейнеров
+./logs.sh       # логи всех сервисов (follow)
+./update.sh     # подтянуть образы по запиненным тегам и перезапустить
+./uninstall.sh  # остановить и удалить контейнеры
 ```
 
-## Настройка
-- Измените `.env` для задания паролей и параметров хранения данных.
-- Добавьте свои дашборды в `grafana/dashboards/` — они загрузятся автоматически.
+## Свои дашборды
+
+JSON-файлы кладите в `grafana/dashboards/` — каталог смонтирован в контейнер и загружается автоматически (провайдер описан в `grafana/provisioning/dashboards/dashboards.yaml`).
+
+## Удаление
+
+```bash
+./uninstall.sh                  # контейнеры и сеть, данные остаются
+docker compose down -v          # то же + удалить тома (метрики и дашборды Grafana)
+rm -f .env                      # удалить пароль
+```
+
+## Ограничения и безопасность
+
+- **Promtail EOL (02.03.2026).** Патчей безопасности не будет. Миграция на Alloy — это смена продукта, а не обновление тега: конвертировать конфиг `alloy convert --source-format=promtail --output=config.alloy promtail-config.yaml`, смонтировать результат в `/etc/alloy/config.alloy`, запускать `run /etc/alloy/config.alloy`. В этом репозитории миграция **не** выполнена.
+- **Порты 9090, 3100 и 9080 привязаны к `127.0.0.1`.** У Prometheus и Loki нет аутентификации (`auth_enabled: false`): опубликованный наружу Loki позволяет любому читать все логи сервера и писать в них через push API. Не меняйте привязку на `0.0.0.0` — для внешнего доступа ставьте reverse-proxy с TLS и basic auth.
+- **Grafana на 3000 слушает все интерфейсы** — это единственный сервис с аутентификацией. Перед выносом наружу поставьте TLS.
+- **`.env` содержит пароль в открытом виде**, права `0600`. В репозиторий не коммитить.
+- **Логи Loki не переживают пересоздание контейнера:** данные лежат в `/tmp/loki` внутри контейнера, тома для них нет. `./update.sh` пересоздаёт контейнеры → накопленные логи теряются. Метрики Prometheus и настройки Grafana сохраняются в именованных томах.
+- `/var/log` и `/var/lib/docker/containers` монтируются в Promtail только на чтение (`:ro`).
+- Prometheus из коробки собирает метрики только с самого себя — цели добавляются в `prometheus/prometheus.yml`.
 
 ## 💖 Поддержать разработчика
+
 Если репозиторий был полезен:
 
 Адрес (USDT TRC20): TDb2rmYkYGoX2o322JmPR12oAUJbkgtaWg
 
 ## Лицензия
+
 MIT
