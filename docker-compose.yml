@@ -16,10 +16,7 @@ services:
     restart: unless-stopped
 
   loki:
-    # Конфиг loki-config.yaml написан под ветку 2.x (boltdb-shipper, shared_store,
-    # table_manager). В 3.x эти поля удалены и Loki не стартует — не поднимать тег
-    # без переписывания конфига.
-    image: grafana/loki:2.9.10
+    image: grafana/loki:3.7.3
     container_name: loki
     # -config.expand-env=true нужен, чтобы ${LOKI_RETENTION_PERIOD} в конфиге
     # раскрылся: сам Loki переменные окружения без этого флага не подставляет,
@@ -28,24 +25,36 @@ services:
     environment:
       - LOKI_RETENTION_PERIOD=${LOKI_RETENTION_PERIOD}
     volumes:
-      - ./loki-config.yaml:/etc/loki/local-config.yaml
+      - ./loki-config.yaml:/etc/loki/local-config.yaml:ro
+      # Без этого тома логи жили внутри контейнера и пропадали при пересоздании
+      - lokidata:/loki
     ports:
       # auth_enabled: false — без привязки к loopback логи мог бы читать и писать любой
       - "127.0.0.1:3100:3100"
     restart: unless-stopped
 
-  promtail:
-    # ВНИМАНИЕ: Promtail EOL с 02.03.2026 — обновлений и патчей безопасности не будет.
-    # Преемник — Grafana Alloy, см. раздел README про миграцию.
-    image: grafana/promtail:3.5.5
-    container_name: promtail
+  alloy:
+    # Пришёл на смену Promtail (EOL 02.03.2026). Читает docker.sock, поэтому
+    # в метках логов настоящие имена контейнеров, а не id.
+    image: grafana/alloy:v1.17.1
+    container_name: alloy
+    # Нужен root: читаем docker.sock и логи хоста
+    user: root
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
     volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
       - /var/log:/var/log:ro
-      - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - ./promtail-config.yaml:/etc/promtail/promtail-config.yaml
-    command: -config.file=/etc/promtail/promtail-config.yaml
+      - alloydata:/var/lib/alloy/data
     ports:
-      - "127.0.0.1:9080:9080"
+      # UI агента — только с самой машины
+      - "127.0.0.1:12345:12345"
+    depends_on:
+      - loki
     restart: unless-stopped
 
   grafana:
@@ -65,3 +74,5 @@ services:
 volumes:
   prometheusdata:
   grafanadata:
+  lokidata:
+  alloydata:

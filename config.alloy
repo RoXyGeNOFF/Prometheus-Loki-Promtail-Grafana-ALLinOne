@@ -1,0 +1,69 @@
+// Grafana Alloy — сбор логов и отправка в Loki.
+// Пришёл на смену Promtail: тот EOL с 02.03.2026, обновлений и патчей больше нет.
+
+logging {
+	level  = "warn"
+	format = "logfmt"
+}
+
+// ---------- Логи Docker-контейнеров ----------
+// Берём список контейнеров из docker.sock — отсюда же приходят их ИМЕНА.
+// Promtail читал /var/lib/docker/containers/*/*.log вслепую, и в метках был
+// только 64-значный id контейнера: найти в логах нужный сервис было нельзя.
+discovery.docker "containers" {
+	host             = "unix:///var/run/docker.sock"
+	refresh_interval = "15s"
+}
+
+discovery.relabel "containers" {
+	targets = discovery.docker.containers.targets
+
+	// Docker отдаёт имя со слешем: "/grafana" → "grafana"
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+		target_label  = "compose_project"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_log_stream"]
+		target_label  = "stream"
+	}
+}
+
+loki.source.docker "containers" {
+	host          = "unix:///var/run/docker.sock"
+	targets       = discovery.relabel.containers.output
+	relabel_rules = discovery.relabel.containers.rules
+	forward_to    = [loki.write.local.receiver]
+
+	labels = {
+		job = "docker",
+	}
+}
+
+// ---------- Системные логи хоста ----------
+local.file_match "varlogs" {
+	path_targets = [{
+		__path__ = "/var/log/*log",
+		job      = "varlogs",
+		host     = sys.env("HOSTNAME"),
+	}]
+}
+
+loki.source.file "varlogs" {
+	targets    = local.file_match.varlogs.targets
+	forward_to = [loki.write.local.receiver]
+}
+
+// ---------- Отправка ----------
+loki.write "local" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+}
