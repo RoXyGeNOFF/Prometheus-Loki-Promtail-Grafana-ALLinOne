@@ -27,7 +27,7 @@ check "у контейнеров есть имена"         prom 'container_me
 check "счётчик OOM есть"                 prom 'node_vmstat_oom_kill'
 check "правила алертов загружены"        prom 'prometheus_rule_group_rules > 0'
 check "Alertmanager подключён"           prom 'prometheus_notifications_alertmanagers_discovered == 1'
-check "логи контейнеров идут в Loki"     loki '{job="docker",container="alloy"}'
+check "логи контейнеров идут в Loki"     loki '{job="docker",container="grafana"}'
 check "дашборд загружен"                 grafana /api/dashboards/uid/server '.dashboard.panels | length > 10'
 check "Grafana видит оба источника"      grafana /api/datasources 'length == 2'
 
