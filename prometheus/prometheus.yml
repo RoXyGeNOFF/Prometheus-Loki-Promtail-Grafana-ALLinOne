@@ -1,7 +1,33 @@
 global:
   scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
 
 scrape_configs:
   - job_name: prometheus
     static_configs:
-      - targets: ['prometheus:9090']
+      - targets: ['localhost:9090']
+
+  - job_name: node
+    static_configs:
+      - targets: ['node-exporter:9100']
+        labels: {instance: server}
+      # Ещё серверы: поставьте на них node_exporter и добавьте сюда
+      # - targets: ['10.0.0.12:9100']
+      #   labels: {instance: db-1}
+
+  - job_name: cadvisor
+    static_configs:
+      - targets: ['cadvisor:8080']
+        labels: {instance: server}
+
+  - job_name: stack
+    static_configs:
+      - targets: ['loki:3100', 'alloy:12345', 'grafana:3000', 'alertmanager:9093']

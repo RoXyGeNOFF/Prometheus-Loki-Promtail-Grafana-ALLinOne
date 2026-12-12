@@ -1,116 +1,92 @@
-# Prometheus + Loki + Alloy + Grafana — All in One
+# Docker Monitoring Stack
 
-Стек мониторинга (метрики + логи) на одном хосте, разворачивается одной командой через Docker Compose. `install.sh` создаёт `.env` со случайным паролем Grafana и поднимает четыре контейнера. Подходит для одиночного сервера или домашней лаборатории; на кластер и на публичный доступ не рассчитан.
+[![CI](https://github.com/RoXyGeNOFF/docker-monitoring-stack/actions/workflows/ci.yml/badge.svg)](https://github.com/RoXyGeNOFF/docker-monitoring-stack/actions/workflows/ci.yml)
 
-> [!NOTE]
-> **Сбор логов переведён с Promtail на [Grafana Alloy](https://grafana.com/docs/alloy/latest/)** — Promtail EOL с 02.03.2026, обновлений и патчей безопасности для него больше нет. Имя репозитория оставлено прежним, чтобы не ломать существующие ссылки.
+Мониторинг сервера и контейнеров одной командой: метрики, логи, готовый дашборд и алерты в Telegram. Prometheus, Alertmanager, Loki, Alloy и Grafana в Docker Compose.
 
-## Состав и версии
-
-Все образы запинены — установка воспроизводима, а `./update.sh` не подтянет мажорную версию с ломающими изменениями конфига.
-
-| Сервис | Образ | Назначение |
-|---|---|---|
-| Prometheus | `prom/prometheus:v3.5.0` | сбор и хранение метрик |
-| Loki | `grafana/loki:3.7.3` | хранение логов |
-| Alloy | `grafana/alloy:v1.17.1` | сбор логов Docker и `/var/log` |
-| Grafana | `grafana/grafana:12.1.0` | визуализация метрик и логов |
-
-## Требования
-
-- Linux с Docker Engine и плагином Docker Compose v2 (`docker compose version`)
-- права на чтение `/var/run/docker.sock` и `/var/log` (обычно root или группа `docker`)
-- свободные порты 3000, 9090, 3100, 12345 на loopback
-
-## Быстрый старт
+*One-command monitoring for a single Docker host: metrics, logs, a ready dashboard and Telegram alerts. Docs in Russian.*
 
 ```bash
-git clone https://github.com/RoXyGeNOFF/Prometheus-Loki-Promtail-Grafana-ALLinOne.git
-cd Prometheus-Loki-Promtail-Grafana-ALLinOne
-chmod +x install.sh
+git clone https://github.com/RoXyGeNOFF/docker-monitoring-stack.git
+cd docker-monitoring-stack
 ./install.sh
 ```
 
-После запуска:
+Откройте http://127.0.0.1:3000. Логин `admin`, пароль лежит в `.env`. Дашборд «Сервер и контейнеры» откроется сразу, настраивать ничего не нужно.
 
-- Grafana: http://localhost:3000 — логин `admin`, пароль в `.env` (`GRAFANA_ADMIN_PASSWORD`)
-- Prometheus: http://127.0.0.1:9090
-- Loki API: http://127.0.0.1:3100
-- Alloy UI: http://127.0.0.1:12345
+С другого компьютера: `ssh -L 3000:127.0.0.1:3000 user@server`.
 
-Источники данных Prometheus и Loki прописываются в Grafana автоматически.
+## Что вы получите
 
-## Логи: что собирается и с какими метками
+- **Сервер:** CPU, память, диски, сеть, время работы.
+- **Контейнеры:** CPU и память каждого, по именам.
+- **Логи** всех контейнеров и `/var/log` с поиском. Ошибки вынесены на дашборд.
+- **Алерты**, проверенные тестами:
 
-Alloy берёт список контейнеров из `docker.sock`, поэтому в логах видны **настоящие имена контейнеров**, а не 64-значные id (так было у Promtail, читавшего файлы вслепую).
-
-| Метка | Значение |
+| Алерт | Когда срабатывает |
 |---|---|
-| `job` | `docker` — логи контейнеров, `varlogs` — системные логи хоста |
-| `container` | имя контейнера (`grafana`, `loki`, …) |
-| `compose_project` | проект docker compose |
-| `stream` | `stdout` / `stderr` |
+| `DiskAlmostFull` | свободно меньше 10% |
+| `DiskFillsWithin24h` | при текущей скорости место кончится за сутки |
+| `OomKill` | ядро убило процесс из-за нехватки памяти |
+| `MemoryLow` | 10 минут свободно меньше 10% памяти |
+| `CpuBusy` | 15 минут CPU занят больше чем на 90% |
+| `ContainerRestarting` | контейнер перезапускается по кругу |
+| `TargetDown` | источник метрик не отвечает 3 минуты |
 
-Пример запроса в Grafana → Explore → Loki: `{container="grafana"}`.
+## Алерты в Telegram
 
-## Что делает install.sh
+1. Создайте бота у [@BotFather](https://t.me/BotFather) и напишите ему любое сообщение.
+2. Узнайте свой chat id, например у [@userinfobot](https://t.me/userinfobot).
+3. Впишите в `.env` `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID`, запустите `./install.sh` ещё раз.
 
-1. Переходит в каталог репозитория (можно запускать из любого cwd).
-2. Если `.env` нет — создаёт его с правами `0600` и копирует значения из `.env.example`.
-3. Генерирует случайный пароль Grafana (16 символов) и дописывает его в `.env`. Пароль не печатается в stdout и не попадает в argv — только в файл.
-4. Поднимает контейнеры: `docker compose up -d`.
-5. Печатает адрес Grafana и логин.
+## Требования
 
-Существующий `.env` не трогается — пароль при повторном запуске не перегенерируется.
+Linux, Docker с Compose v2, свободные порты 3000, 9090, 9093, 3100 и 12345 на loopback.
 
-## Переменные .env
+## Настройки
 
-| Переменная | По умолчанию | Что задаёт |
+Всё в `.env`. После изменений запустите `./install.sh`.
+
+| Переменная | По умолчанию | |
 |---|---|---|
-| `GRAFANA_ADMIN_USER` | `admin` | логин администратора Grafana |
-| `GRAFANA_ADMIN_PASSWORD` | генерируется | пароль администратора Grafana |
-| `PROMETHEUS_RETENTION` | `15d` | срок хранения метрик |
-| `LOKI_RETENTION_PERIOD` | `168h` | срок хранения логов |
+| `GRAFANA_BIND` | `127.0.0.1` | адрес Grafana. Для локальной сети впишите IP сервера |
+| `PROMETHEUS_RETENTION` | `15d` | сколько хранить метрики |
+| `LOKI_RETENTION_PERIOD` | `168h` | сколько хранить логи |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | пусто | алерты в Telegram |
 
-Меняются только до первого запуска либо с последующим `./update.sh`. `GRAFANA_ADMIN_PASSWORD` после первого старта Grafana уже записан в её БД — смена значения в `.env` пароль не поменяет, это делается через UI Grafana.
+`GRAFANA_ADMIN_PASSWORD` действует только при первом запуске, потом пароль меняется в самой Grafana.
 
-## Команды
+**Ещё один сервер:** поставьте на него node_exporter и добавьте адрес в `prometheus/prometheus.yml`, пример там же. **Свои дашборды:** положите JSON в `grafana/dashboards/`.
 
-```bash
-./status.sh     # статус контейнеров
-./logs.sh       # логи всех сервисов (follow)
-./update.sh     # подтянуть образы по запиненным тегам и перезапустить
-./uninstall.sh  # остановить и удалить контейнеры
-```
-
-## Свои дашборды
-
-JSON-файлы кладите в `grafana/dashboards/` — каталог смонтирован в контейнер и загружается автоматически (провайдер описан в `grafana/provisioning/dashboards/dashboards.yaml`).
-
-## Удаление
+## Управление
 
 ```bash
-./uninstall.sh                  # контейнеры и сеть, данные остаются
-docker compose down -v          # то же + удалить тома (метрики, логи, дашборды)
-rm -f .env                      # удалить пароль
+./status.sh             # состояние
+./logs.sh               # логи стека
+./update.sh             # применить новые версии после git pull
+./uninstall.sh          # удалить контейнеры, данные останутся
+docker compose down -v  # удалить вместе с данными
 ```
 
-## Ограничения и безопасность
+## Безопасность
 
-- **Порты 9090, 3100 и 12345 привязаны к `127.0.0.1`.** У Prometheus и Loki нет аутентификации (`auth_enabled: false`): опубликованный наружу Loki позволяет любому читать все логи сервера и писать в них через push API. Не меняйте привязку на `0.0.0.0` — для внешнего доступа ставьте reverse-proxy с TLS и basic auth.
-- **Grafana на 3000 слушает все интерфейсы** — это единственный сервис с аутентификацией. Перед выносом наружу поставьте TLS.
-- **`.env` содержит пароль в открытом виде**, права `0600`. В репозиторий не коммитить.
-- **Alloy запускается от root** — иначе не прочитать `docker.sock` и логи хоста. Сокет смонтирован только на чтение, но доступ к нему равносилен доступу к Docker: не публикуйте порт 12345 наружу.
-- `/var/log` монтируется только на чтение (`:ro`).
-- Prometheus из коробки собирает метрики только с самого себя — цели добавляются в `prometheus/prometheus.yml`.
-- Данные Loki, Prometheus и Grafana лежат в именованных томах и переживают `./update.sh` — удаляются только явным `docker compose down -v`.
+- Все порты слушают только `127.0.0.1`. У Prometheus, Loki и Alertmanager нет авторизации, наружу их открывать нельзя.
+- Чтобы открыть Grafana в интернет, поставьте перед ней reverse proxy с TLS.
+- cAdvisor запускается с `privileged`, Alloy от root с доступом к `docker.sock`. Без этого не собрать метрики и логи контейнеров, но учитывайте это на чужих серверах.
+- `.env` и `generated/` содержат пароль и токен. В git они не попадают.
 
-## 💖 Поддержать разработчика
+## Переход со старой версии
 
-Если репозиторий был полезен:
+Раньше репозиторий назывался `Prometheus-Loki-Promtail-Grafana-ALLinOne`, старые ссылки работают. После `git pull` запустите `./install.sh`, данные сохранятся. Важно: **Grafana теперь по умолчанию доступна только с самого сервера.** Чтобы вернуть доступ по сети, задайте `GRAFANA_BIND` в `.env`.
 
-Адрес (USDT TRC20): TDb2rmYkYGoX2o322JmPR12oAUJbkgtaWg
+Перед переходом сделайте копию тома Grafana: обновляется её мажорная версия, и откатить базу назад нельзя.
+
+## Как это проверяется
+
+На каждый коммит CI ставит стек с нуля и [проверяет](tests/smoke.sh), что данные действительно идут: имена контейнеров на месте, логи доходят до Loki, каждая панель дашборда возвращает значения, а остановка цели поднимает алерт.
 
 ## Лицензия
 
-MIT
+[MIT](LICENSE)
+
+<sub>Поддержать проект: USDT TRC20 `TDb2rmYkYGoX2o322JmPR12oAUJbkgtaWg`</sub>

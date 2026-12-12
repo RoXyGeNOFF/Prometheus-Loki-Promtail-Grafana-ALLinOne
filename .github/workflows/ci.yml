@@ -1,0 +1,33 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: shellcheck ./*.sh tests/*.sh
+      - name: Правила алертов
+        run: docker run --rm -v "$PWD/prometheus:/p" -w /p/tests --entrypoint promtool prom/prometheus:v3.17.0 test rules server_test.yml
+      - name: Конфиг Alertmanager с Telegram
+        run: |
+          sed -e 's/^TELEGRAM_BOT_TOKEN=.*/TELEGRAM_BOT_TOKEN=123456:test_token/' -e 's/^TELEGRAM_CHAT_ID=.*/TELEGRAM_CHAT_ID=-1001234567890/' .env.example > .env
+          ./install.sh
+          docker compose exec -T alertmanager amtool check-config /etc/alertmanager/alertmanager.yml
+          docker compose down -v
+          rm .env
+      - name: Установка с нуля
+        run: ./install.sh
+      - name: Повторный запуск не меняет пароль
+        run: |
+          before=$(sha256sum .env)
+          ./install.sh
+          test "$before" = "$(sha256sum .env)"
+      - run: ./tests/smoke.sh
+      - if: failure()
+        run: docker compose ps -a; docker compose logs --tail 40

@@ -1,0 +1,53 @@
+rule_files: [../rules/server.yml]
+evaluation_interval: 1m
+tests:
+  - name: диск почти полон, tmpfs не считается
+    interval: 1m
+    input_series:
+      - {series: 'node_filesystem_avail_bytes{instance="a",mountpoint="/",fstype="ext4"}', values: '5x20'}
+      - {series: 'node_filesystem_size_bytes{instance="a",mountpoint="/",fstype="ext4"}', values: '100x20'}
+      - {series: 'node_filesystem_avail_bytes{instance="a",mountpoint="/tmp",fstype="tmpfs"}', values: '0x20'}
+      - {series: 'node_filesystem_size_bytes{instance="a",mountpoint="/tmp",fstype="tmpfs"}', values: '100x20'}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DiskAlmostFull
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a, mountpoint: /, fstype: ext4}
+            exp_annotations: {summary: "a: на / осталось 5% места"}
+
+  - name: диск тает и кончится за сутки
+    interval: 10m
+    input_series:
+      - {series: 'node_filesystem_avail_bytes{instance="a",mountpoint="/",fstype="ext4"}', values: '390-2x60'}
+      - {series: 'node_filesystem_size_bytes{instance="a",mountpoint="/",fstype="ext4"}', values: '1000x60'}
+      - {series: 'node_filesystem_avail_bytes{instance="b",mountpoint="/",fstype="ext4"}', values: '300x60'}
+      - {series: 'node_filesystem_size_bytes{instance="b",mountpoint="/",fstype="ext4"}', values: '1000x60'}
+    alert_rule_test:
+      - eval_time: 9h
+        alertname: DiskFillsWithin24h
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, mountpoint: /, fstype: ext4}
+            exp_annotations: {summary: "a: / заполнится в течение суток"}
+
+  - name: перезапуск по кругу против одного планового
+    interval: 1m
+    input_series:
+      - {series: 'container_start_time_seconds{instance="a",name="bad"}', values: '1 2 3 4 5 6'}
+      - {series: 'container_start_time_seconds{instance="a",name="good"}', values: '1 1 2 2 2 2'}
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, name: bad}
+            exp_annotations: {summary: "a: контейнер bad постоянно перезапускается"}
+
+  - name: OOM
+    interval: 1m
+    input_series:
+      - {series: 'node_vmstat_oom_kill{instance="a"}', values: '3 3 4 4 4 4'}
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OomKill
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a}
+            exp_annotations: {summary: "a: ядро убило процесс из-за нехватки памяти"}

@@ -1,29 +1,72 @@
-version: '3.8'
-
 services:
   prometheus:
-    image: prom/prometheus:v3.5.0
+    image: prom/prometheus:v3.17.0
     container_name: prometheus
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
       - prometheusdata:/prometheus
     command:
-      - '--config.file=/etc/prometheus/prometheus.yml'
-      - '--storage.tsdb.retention.time=${PROMETHEUS_RETENTION}'
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
     ports:
       # Только loopback: у Prometheus нет аутентификации, наружу отдавать нельзя
       - "127.0.0.1:9090:9090"
     restart: unless-stopped
 
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    container_name: alertmanager
+    volumes:
+      # Создаёт install.sh: внутри токен Telegram-бота, поэтому файла нет в git
+      - ./generated/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanagerdata:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    restart: unless-stopped
+
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    container_name: node-exporter
+    command:
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker|var/lib/containerd)($$|/)
+      # Отсюда видна только сеть контейнера. Трафик хоста отдаёт cAdvisor (id="/")
+      - --no-collector.netdev
+      - --no-collector.netclass
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+
+  cadvisor:
+    # Образы переехали с gcr.io на ghcr.io. Версии до 0.54 теряют имена контейнеров
+    # на Docker 29: github.com/RoXyGeNOFF/cadvisor-container-names-fix
+    image: ghcr.io/google/cadvisor:v0.61.1
+    container_name: cadvisor
+    privileged: true
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    restart: unless-stopped
+
   loki:
-    image: grafana/loki:3.7.3
+    image: grafana/loki:3.7.11
     container_name: loki
     # -config.expand-env=true нужен, чтобы ${LOKI_RETENTION_PERIOD} в конфиге
     # раскрылся: сам Loki переменные окружения без этого флага не подставляет,
     # а docker compose внутрь смонтированных файлов не заглядывает
     command: -config.file=/etc/loki/local-config.yaml -config.expand-env=true
     environment:
-      - LOKI_RETENTION_PERIOD=${LOKI_RETENTION_PERIOD}
+      - LOKI_RETENTION_PERIOD=${LOKI_RETENTION_PERIOD:-168h}
     volumes:
       - ./loki-config.yaml:/etc/loki/local-config.yaml:ro
       # Без этого тома логи жили внутри контейнера и пропадали при пересоздании
@@ -34,9 +77,8 @@ services:
     restart: unless-stopped
 
   alloy:
-    # Пришёл на смену Promtail (EOL 02.03.2026). Читает docker.sock, поэтому
-    # в метках логов настоящие имена контейнеров, а не id.
-    image: grafana/alloy:v1.17.1
+    # Читает docker.sock, поэтому в метках логов настоящие имена контейнеров, а не id
+    image: grafana/alloy:v1.22.1
     container_name: alloy
     # Нужен root: читаем docker.sock и логи хоста
     user: root
@@ -58,21 +100,23 @@ services:
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:12.1.0
+    image: grafana/grafana:13.4.0
     container_name: grafana
     environment:
-      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER}
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?запустите ./install.sh}
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/server.json
     volumes:
       - grafanadata:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning
-      - ./grafana/dashboards:/var/lib/grafana/dashboards
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
-      - "3000:3000"
+      - "${GRAFANA_BIND:-127.0.0.1}:3000:3000"
     restart: unless-stopped
 
 volumes:
   prometheusdata:
+  alertmanagerdata:
   grafanadata:
   lokidata:
   alloydata:
