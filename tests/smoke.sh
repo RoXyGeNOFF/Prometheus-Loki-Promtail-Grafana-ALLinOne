@@ -31,6 +31,7 @@ check "логи контейнеров идут в Loki"     loki '{job="docker"
 check "дашборд загружен"                 grafana /api/dashboards/uid/server '.dashboard.panels | length > 10'
 check "Grafana видит оба источника"      grafana /api/datasources 'length == 2'
 
+# shellcheck disable=SC2016  # $instance и $__rate_interval это переменные Grafana
 # Каждый запрос дашборда к Prometheus должен быть рабочим и не пустым
 jq -r '.panels[] | select(.datasource.type == "prometheus") | .targets[].expr' grafana/dashboards/server.json \
   | sed 's/\$instance/server/g; s/\$__rate_interval/1m/g' \
